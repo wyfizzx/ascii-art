@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Photo to ASCII for GitHub</title>
+<style>
+body{background:#111;color:#eee;font:16px system-ui,sans-serif;max-width:900px;margin:24px auto;padding:0 16px}
+.controls{display:flex;flex-wrap:wrap;gap:18px;align-items:end;margin:16px 0}
+label{display:grid;gap:6px;font-size:14px}
+label.check{display:flex}
+button{padding:10px 16px;font:inherit;cursor:pointer}
+#out img{width:100%;border:1px solid #444}
+</style></head><body>
+<h1>Photo to ASCII</h1>
+<p>Choose or drop a photo. It stays on your computer.</p>
+<div class="controls">
+<label>Photo<input type="file" id="file" accept="image/*"></label>
+<label>Detail (columns)<input type="range" id="cols" min="40" max="160" value="80"></label>
+<label>Contrast<input type="range" id="contrast" min="0.5" max="3" step="0.1" value="1.4"></label>
+<label>Brightness<input type="range" id="bright" min="-100" max="100" value="0"></label>
+<label class="check"><input type="checkbox" id="invert">Invert</label>
+<label class="check"><input type="checkbox" id="color">Keep colors</label>
+<label class="check"><input type="checkbox" id="clear">Transparent background</label>
+<button id="save" disabled>Download ascii.svg</button>
+</div>
+<div id="out"></div>
+<script>
+const $ = id => document.getElementById(id);
+// Darkest to brightest: more ink means a brighter spot on the black background.
+const RAMP = " .'`^~,\"-:;!|/\\(<+*?=17jrnckhae5d$K%XRZ#8HEGNQBM";
+const CW = 9.6, LH = 18;
+let photo = null, svg = '';
+const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+
+function render(){
+  if(!photo) return;
+  const cols = +$('cols').value;
+  const rows = Math.max(1, Math.round(cols * photo.height / photo.width * CW / LH));
+  const c = document.createElement('canvas'); c.width = cols; c.height = rows;
+  const g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.fillRect(0,0,cols,rows);
+  g.drawImage(photo,0,0,cols,rows);
+  const d = g.getImageData(0,0,cols,rows).data;
+  const lum = [], color = $('color').checked;
+  for(let i=0;i<d.length;i+=4) lum.push(.299*d[i]+.587*d[i+1]+.114*d[i+2]);
+  // Stretch to the full range, ignoring the extreme 2% at each end.
+  const s = [...lum].sort((a,b)=>a-b);
+  const lo = s[Math.floor(s.length*.02)], hi = s[Math.floor(s.length*.98)];
+  const W = +(cols*CW).toFixed(1), H = rows*LH+8;
+  let body = '';
+  for(let y=0;y<rows;y++){
+    // One text element per shade; spaces hold the other characters' places.
+    const layers = {};
+    for(let x=0;x<cols;x++){
+      let v = hi>lo ? (lum[y*cols+x]-lo)/(hi-lo) : lum[y*cols+x]/255;
+      v = (v-.5)*$('contrast').value + .5 + $('bright').value/200;
+      v = Math.min(1,Math.max(0,v));
+      if($('invert').checked) v = 1-v;
+      const ch = RAMP[Math.round(v*(RAMP.length-1))];
+      if(ch===' ') continue;
+      const p = (y*cols+x)*4;
+      // Round colors to steps of 24 to keep the file small, and lift the dark ones so they stay visible.
+      const shade = color
+        ? `rgb(${[0,1,2].map(i => Math.min(255, Math.round((d[p+i]*.85+38)/24)*24)).join()})`
+        : v<.25 ? '#777' : v<.5 ? '#bbb' : '#fff';
+      (layers[shade] ??= Array(cols).fill('\u00a0'))[x] = ch;
+    }
+    for(const k in layers)
+      body += `<text x="0" y="${(y+1)*LH}" fill="${k}" textLength="${W}">${esc(layers[k].join(''))}</text>\n`;
+  }
+  svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="Consolas,Menlo,'DejaVu Sans Mono',monospace" font-size="16" font-weight="bold">\n${$('clear').checked ? '' : '<rect width="100%" height="100%" fill="#000"/>\n'}${body}</svg>`;
+  const img = new Image(); img.alt = 'ASCII preview';
+  img.src = 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+  $('out').replaceChildren(img);
+  $('save').disabled = false;
+}
+async function load(f){
+  if(!f) return;
+  try { photo = await createImageBitmap(f); render(); }
+  catch { $('out').textContent = "Couldn't read that file. Try a JPG or PNG."; }
+}
+$('file').onchange = e => load(e.target.files[0]);
+document.ondragover = e => e.preventDefault();
+document.ondrop = e => { e.preventDefault(); load(e.dataTransfer.files[0]); };
+for(const id of ['cols','contrast','bright','invert','color','clear']) $(id).oninput = render;
+$('save').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));
+  a.download = 'ascii.svg'; a.click();
+};
+</script></body></html>
